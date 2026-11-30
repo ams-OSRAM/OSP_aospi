@@ -408,20 +408,26 @@ implementations (no extraneous components, like on the evaluation board)
 
 ## Module architecture
 
-ESP32S3 integrates 4 SPI peripherals. 
-SPI0 and SPI1 are used internally to access the ESP's attached flash memory.
-This library uses SPI2/HSPI for mastering and SPI3/FSPI for slaving.
-
-The SPI _master_ driver comes with the ESP tool chain. The SPI _slave_ driver 
-comes from [Hideaki Tai](https://github.com/hideakitai/ESP32SPISlave).
-The _aospi_ library comes with a [copy](src/slave) of ESP32SPISlave included, 
-to ensure there are no versioning issues. The imported library is actually 
-a single h-file (with code).
+This library contains 2 modules, see figure below (arrows indicate `#include`).
 
 ![Modules](extras/aospi-modules.drawio.png)
 
-The `aospi.cpp` wraps the master and slave driver, with code to handle the 
-level shifters, selector, slave select, etc.
+- **aospi** ([`aospi.cpp`](src/aospi.cpp) and [`aospi.h`](src/aospi.h)) 
+  is the main module; it implements the data link layer over SPI.
+  ESP32S3 integrates 4 SPI peripherals. 
+  SPI0 and SPI1 are used internally to access the ESP's attached flash memory.
+  This module uses SPI2/HSPI for mastering and SPI3/FSPI for slaving.
+
+  The SPI _master_ driver comes with the ESP tool chain. The SPI _slave_ driver 
+  is the second module in this library, it is sourced externally.
+  The `aospi.cpp` module wraps the master and slave driver, with code to handle the 
+  level shifters, selector, slave select, etc.
+
+- **ESP32SPISlave** ([`ESP32SPISlave.h`](src/slave/ESP32SPISlave.h)) 
+  is the SPI slave driver; it is developped by [Hideaki Tai](https://github.com/hideakitai/ESP32SPISlave).
+  The _aospi_ library comes with a [copy](src/slave) of Hideaki Tai's driver, 
+  to ensure there are no versioning issues. The imported library is actually 
+  a single h-file (with embedded code).
 
 
 ## Execution architecture
@@ -750,6 +756,15 @@ The figure below shows details of the INITLOOP command and response.
 
 
 ## Version history _aospi_
+
+- **2026 November 30, 2.1.0**
+  - Switched to new result names (`aoresult_lnk_xxx` for `aoresult_spi_xxx`).
+  - Fix return type for `aospi_idletime_us_get()` (`bool` to `int`); add arg check.
+  - Fix Type-A overflow of `aospi_tx_last()`.
+  - Increased `AOSPI_IN_TIMEOUT_US` (from 1002 nodes to 1007).
+  - API doc updates for `aospi_idletime_us_set()`, `aospi_txrx_internal()`.
+  - Links in "Module architecture" section.
+  - Cleaned `#include` comments.
 
 - **2026 April 21, 2.0.0**
   - Added `aospi_phy_t aospi_phy_get()` used in `aocmd_version_main()`.

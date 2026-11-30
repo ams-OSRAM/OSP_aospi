@@ -1,6 +1,6 @@
 // aospi.cpp - 2-wire SPI (and 1-wire Manchester) towards and from OSP nodes
 /*****************************************************************************
- * Copyright 2024,2025 by ams OSRAM AG                                       *
+ * Copyright 2024-2026 by ams OSRAM AG                                       *
  * All rights are reserved.                                                  *
  *                                                                           *
  * IMPORTANT - PLEASE READ CAREFULLY BEFORE COPYING, INSTALLING OR USING     *
@@ -18,9 +18,8 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE     *
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.      *
  *****************************************************************************/
-#include <Arduino.h>         // Serial, uint8_t
+#include <Arduino.h>         // Serial
 #include "soc/gpio_struct.h" // GPIO.out_w1tc
-#include <aoresult.h>        // aoresult_t
 #include <aospi.h>           // own
 
 
@@ -161,19 +160,19 @@ static int aospi_idletime_us = 8; // OSP spec
             overhead, but this is of course implementation and MCU dependent.
             This function allows the caller to set the idle time 
             that `aospi_tx` will wait (in addition to the existing overhead).
-    @note   Default is 8 us.
+    @note   Default is 8 us (on top of the 15 us overhead).
 */
 void aospi_idletime_us_set(int us) {
-  aospi_idletime_us = us;
+  if( us >= 0 ) aospi_idletime_us = us;
 }
 
 
 /*!
     @brief  Gets the idle time between telegrams (in us).
-    @return Warning status
-    @note   See aospi_warnings_set() for details.
+    @return Idle time in us.
+    @note   See aospi_idletime_us_set() for details.
 */
-bool aospi_idletime_us_get() {
+int aospi_idletime_us_get() {
   return aospi_idletime_us;
 }
 
@@ -298,9 +297,7 @@ static aoresult_t aospi_tx_internal(int freq, const uint8_t * tx, int txsize) {
   aospi_out.endTransaction();
   // Update counters
   aospi_txcount++;
-  // Update lasttxbuf
-  memcpy( aospi_lasttxbuf_data, tx, txsize);
-  aospi_lasttxbuf_size= txsize;
+  // Update lasttxbuf (done by caller)
   // Insert idle gap between telegrams
   delayMicroseconds(aospi_idletime_us);
   // No checks possible on success
@@ -354,8 +351,8 @@ static aoresult_t aospi_tx_internal(int freq, const uint8_t * tx, int txsize) {
 // A chain with n nodes, with a request/response to/from node k thus needs
 //   1400+8×(n-1) us   for an answer (in Loop) and
 //   1400+2×8×(k-1) us for an answer (in BiDir).
-// The maximum number is BiDir with a longest chain of 1002 nodes.
-#define AOSPI_IN_TIMEOUT_US      (1400+2*8UL*(1002-1))
+// The maximum number is 17496us; for longest chain of 1007 nodes.
+#define AOSPI_IN_TIMEOUT_US      (1400+2*8UL*(1007-1))
 
 
 static uint32_t aospi_txrx_us_;
@@ -509,12 +506,12 @@ static __attribute__((aligned(4))) uint8_t aospi_in_buf[AOSPI_TELE_MAXSIZE];
     @param  actsize
             Output parameter set to the number of bytes actually received.
             Might be NULL.
-    @return aoresult_spi_buf     if tx or rx is NULL
-            aoresult_spi_buf     if txsize or rxsize is out of bounds (0..12)
-            aoresult_assert      if the underlying driver behaves unexpectedly
-            aoresult_spi_noclock if no response (clock) is received
-            aoresult_spi_length  if the response had wrong number of bytes
-            aoresult_ok          otherwise
+    @return aoresult_lnk_buf      if tx or rx is NULL
+            aoresult_lnk_buf      if txsize or rxsize is out of bounds (0..12)
+            aoresult_assert       if the underlying driver behaves unexpectedly
+            aoresult_lnk_nosignal if no response (clock) is received
+            aoresult_lnk_length   if the response had wrong number of bytes
+            aoresult_ok           otherwise
     @note   Before sending, configure whether reception is from first (BiDir)
             or last (Loop) node in the OSP chain using aospi_dirmux_set_xxx()
     @note   While sending, this function enables the OUT level shifter.
@@ -525,9 +522,9 @@ static __attribute__((aligned(4))) uint8_t aospi_in_buf[AOSPI_TELE_MAXSIZE];
             CINT pin), which is fast (one telegram length or ~40us). If there
             is no response, reception terminates on timeout which is orders
             slower (see ~14000us AOSPI_IN_TIMEOUT_US).
-    @note   Output parameter `actsize` might be set to NULL. In this case the 
+    @note   Output parameter `actsize` might be set to non-NULL. In this case the 
             function will not perform a size test, will thus not return
-            aoresult_spi_length. Instead the caller can inspect `*actsize`.
+            aoresult_lnk_length. Instead the caller can inspect `*actsize`.
     @note   If caller knows how many bytes will be received, set `rxsize` to
             that amount and set `actsize` pointer to NULL. 
     @note   If caller does not knows how many bytes will be received, set 
@@ -537,9 +534,9 @@ static __attribute__((aligned(4))) uint8_t aospi_in_buf[AOSPI_TELE_MAXSIZE];
 static aoresult_t aospi_txrx_internal(int freq, const uint8_t * tx, int txsize, uint8_t * rx, int rxsize, int *actsize) {
   AORESULT_ASSERT( aospi_phy!=aospi_phy_undef );
   if( aospi_warnings ) if( txsize==3+5+1 ) Serial.printf("WARNING: telegram has PSI of 5; older OSP nodes do not support that\n");
-  // Parameter check (skipping tx, done by caller because of possible Manchester encoding
-  if( rxsize<0 || rxsize>AOSPI_TELE_MAXSIZE ) return aoresult_spi_buf;
-  if( rx==0 )  return aoresult_spi_buf;
+  // Parameter check (skipping tx, done by caller because of possible Manchester encoding)
+  if( rxsize<0 || rxsize>AOSPI_TELE_MAXSIZE ) return aoresult_lnk_buf;
+  if( rx==0 )  return aoresult_lnk_buf;
 
   // Put a buffer in the (background) reception queue
   if( aospi_in.numTransactionsInFlight()!=0 && aospi_in.numTransactionsCompleted()!=0 ) return aoresult_assert; // should not happen (buffers pending in flight)
@@ -596,16 +593,13 @@ static aoresult_t aospi_txrx_internal(int freq, const uint8_t * tx, int txsize, 
   aospi_rxcount++;
   aospi_txrx_size_ = txsize + rxact;
   
-  // Update lasttxbuf
-  memcpy( aospi_lasttxbuf_data, tx, txsize);
-  aospi_lasttxbuf_size= txsize;
-  // Update lastrxbuf
+  // Update lastrxbuf (lasttxbuf is updated by caller)
   memcpy( aospi_lastrxbuf_data, rx, rxact);
   aospi_lastrxbuf_size= rxact;
 
   // Return result
-  if( clkflip==0 ) return aoresult_spi_noclock; // no clocks seen (the telegram might still have been received, but this still took too much time, so we flag that as an error)
-  if( actsize==0 && rxact!=rxsize ) return aoresult_spi_length;  // wrong number of bytes received
+  if( clkflip==0 ) return aoresult_lnk_nosignal; // no clocks seen (the telegram might still have been received, but this still took too much time, so we flag that as an error)
+  if( actsize==0 && rxact!=rxsize ) return aoresult_lnk_length;  // wrong number of bytes received
   if( actsize!=0 ) *actsize=rxact;
   return aoresult_ok; // rx successful
 }
@@ -804,16 +798,21 @@ static void aospi_manchester_encode(const uint8_t *bufi, int count, uint8_t *buf
             A pointer to a buffer of bytes to be sent.
     @param  txsize
             The number of bytes (of buffer tx) to be sent.
-    @return aoresult_spi_buf if tx is NULL
-            aoresult_spi_buf if txsize is out of bounds (0..12)
-	          aoresult_ok (no error checking on send possible)
+    @return aoresult_lnk_buf if tx is NULL
+            aoresult_lnk_buf if txsize is out of bounds (0..12)
+            aoresult_ok (no error checking on send possible)
     @note   With `aospi_init()` the physical layer is selected.
-	          This function just dispatches to the actual implementation.
+            This function just dispatches to the actual implementation.
 */
 aoresult_t aospi_tx(const uint8_t * tx, int txsize) { 
   // Parameter checks
-  if( txsize<0 || txsize>AOSPI_TELE_MAXSIZE ) return aoresult_spi_buf;
-  if( tx==0 )  return aoresult_spi_buf;
+  if( txsize<0 || txsize>AOSPI_TELE_MAXSIZE ) return aoresult_lnk_buf;
+  if( tx==0 )  return aoresult_lnk_buf;
+
+  // Update lasttxbuf (aospi_tx_internal can't do that, it might have manchester encoded (doubled) data)
+  memcpy( aospi_lasttxbuf_data, tx, txsize);
+  aospi_lasttxbuf_size= txsize;
+
   // Dispatch
   switch( aospi_phy ) {
     case aospi_phy_mcua  : {
@@ -850,17 +849,17 @@ aoresult_t aospi_tx(const uint8_t * tx, int txsize) {
     @param  actsize
             Output parameter set to the number of bytes actually received.
             Might be NULL.
-    @return aoresult_spi_buf     if tx or rx is NULL
-            aoresult_spi_buf     if txsize or rxsize is out of bounds (0..12)
-            aoresult_assert      if the underlying driver behaves unexpectedly
-            aoresult_spi_noclock if no response (clock) is received
-            aoresult_spi_length  if the response had wrong number of bytes
-            aoresult_ok          otherwise
+    @return aoresult_lnk_buf      if tx or rx is NULL
+            aoresult_lnk_buf      if txsize or rxsize is out of bounds (0..12)
+            aoresult_assert       if the underlying driver behaves unexpectedly
+            aoresult_lnk_nosignal if no response (clock) is received
+            aoresult_lnk_length   if the response had wrong number of bytes
+            aoresult_ok           otherwise
     @note   Before sending, configure whether reception is from first (BiDir)
             or last (Loop) node in the OSP chain using aospi_dirmux_set_xxx()
     @note   Output parameter `actsize` might be set to NULL. In this case the 
             function will not perform a size test, will thus not return
-            aoresult_spi_length. Instead the caller can inspect `*actsize`.
+            aoresult_lnk_length. Instead the caller can inspect `*actsize`.
     @note   If caller knows how many bytes will be received, set `rxsize` to
             that amount and set `actsize` pointer to NULL. 
     @note   If caller does not knows how many bytes will be received, set 
@@ -873,8 +872,13 @@ aoresult_t aospi_tx(const uint8_t * tx, int txsize) {
 */
 aoresult_t aospi_txrx(const uint8_t * tx, int txsize, uint8_t * rx, int rxsize, int *actsize) {
   // Parameter checks
-  if( txsize<0 || txsize>AOSPI_TELE_MAXSIZE ) return aoresult_spi_buf;
-  if( tx==0 )  return aoresult_spi_buf;
+  if( txsize<0 || txsize>AOSPI_TELE_MAXSIZE ) return aoresult_lnk_buf;
+  if( tx==0 )  return aoresult_lnk_buf;
+
+  // Update lasttxbuf (aospi_txrx_internal can't do that, it might have manchester encoded (doubled) data)
+  memcpy( aospi_lasttxbuf_data, tx, txsize);
+  aospi_lasttxbuf_size= txsize;
+
   // Dispatch
   switch( aospi_phy ) {
     case aospi_phy_mcua  : {
@@ -893,6 +897,8 @@ aoresult_t aospi_txrx(const uint8_t * tx, int txsize, uint8_t * rx, int rxsize, 
       break;
     }
   }
+
+  // Update lastrxbuf done by aospi_txrx_internal, can't do that here, pointer actsize allowed to be NULL.
 }
 
 

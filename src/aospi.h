@@ -22,12 +22,12 @@
 #define _AOSPI_H_
 
 
-#include <stdint.h>   // uint8_t etc
-#include <aoresult.h> // global error list
+#include <stdint.h>   // for uint8_t
+#include <aoresult.h> // for aoresult_t
 
 
 // Identifies lib version
-#define AOSPI_VERSION "2.0.0"
+#define AOSPI_VERSION "2.1.0"
 
 
 // OSP uses telegrams of max 12 bytes
@@ -79,7 +79,7 @@ int aospi_dirmux_is_bidir();
 // Set the idle time between telegrams (in us); `aospi_tx` will insert that delay after sending a telegram.
 void aospi_idletime_us_set(int us);
 // Gets the idle time between telegrams (in us).
-bool aospi_idletime_us_get();
+int aospi_idletime_us_get();
 
 
 // En/disables (PSI=5) warnings for sending telegram.
